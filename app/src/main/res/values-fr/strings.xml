@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="nav_more">Plus</string>
     <string name="card_watched">Vu</string>
     <string name="card_progress">%1$d%% vu</string>
 

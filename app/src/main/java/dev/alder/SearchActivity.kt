@@ -2,9 +2,7 @@ package dev.alder
 
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.graphics.Color
 import android.graphics.Rect
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -22,7 +20,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextClock
 import android.widget.TextView
 import java.util.Locale
 import java.text.Normalizer
@@ -58,27 +55,18 @@ internal fun searchRenderKey(sections: Map<String, List<String>>, query: String)
 
 internal fun <T> searchAnswersInAddonOrder(answers: Array<List<T>?>): List<T> = answers.filterNotNull().flatten()
 
-/** House Lights search: remote keyboard on the left, focused title and poster rows on the right. */
+/** Row-first search: input and keyboard on the left; live poster results on the right. */
 class SearchActivity : Screen() {
     private lateinit var art: ImageView
-    private lateinit var artBack: ImageView
     private lateinit var input: EditText
     private lateinit var clearSearch: View
     private lateinit var resultCount: TextView
     private lateinit var recentBox: LinearLayout
     private lateinit var results: LinearLayout
     private lateinit var resultsScroll: ScrollView
-    private lateinit var hero: View
-    private lateinit var heroLogo: ImageView
-    private lateinit var heroName: TextView
-    private lateinit var heroFacts: TextView
-    private lateinit var heroAbout: TextView
-    private lateinit var heroRatings: LinearLayout
     private lateinit var keyboard: LinearLayout
     private lateinit var field: LinearLayout
     private lateinit var headerBar: View
-    private lateinit var nav: LinearLayout
-    private var navTabIds = emptyList<String>()
     private val characterKeys = mutableListOf<TextView>()
     private val rightEdgeKeys = mutableSetOf<View>()
     private val cards = mutableListOf<MediaCardView>()
@@ -87,7 +75,6 @@ class SearchActivity : Screen() {
     private var lastKeyboardFocus: View? = null
     private var firstResult: View? = null
     private var resultsAction: View? = null
-    private var focused: Meta? = null
     private var rendered: String? = null // [searchRenderKey] of what's on screen
     private var numeric = false
     private var request = 0
@@ -98,26 +85,13 @@ class SearchActivity : Screen() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val key = authKey ?: return finish()
+        if (authKey == null) return finish()
         art = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
-        artBack = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         val width = resources.displayMetrics.widthPixels / resources.displayMetrics.density
         val height = resources.displayMetrics.heightPixels / resources.displayMetrics.density
         val root = FrameLayout(this).apply { setBackgroundColor(BASE); clipChildren = false }
-        root.addView(artBack, FrameLayout.LayoutParams(-1, -1))
+        // Keep the search page still, so typing and browsing do not trigger a full-screen art transition.
         root.addView(art, FrameLayout.LayoutParams(-1, -1))
-        root.addView(View(this).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(0xA60E0C0A.toInt(), 0x8C0E0C0A.toInt(), 0x660E0C0A, 0x1A0E0C0A))
-        }, FrameLayout.LayoutParams(-1, -1))
-        root.addView(View(this).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
-                intArrayOf(0xF70E0C0A.toInt(), 0xBF0E0C0A.toInt(), 0x000E0C0A))
-        }, FrameLayout.LayoutParams(-1, dp(260), Gravity.BOTTOM))
-        root.addView(View(this).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0x8C0E0C0A.toInt(), 0x000E0C0A))
-        }, FrameLayout.LayoutParams(-1, dp(80), Gravity.TOP))
         headerBar = header()
         root.addView(headerBar, FrameLayout.LayoutParams(-1, dp(76)))
 
@@ -167,52 +141,31 @@ class SearchActivity : Screen() {
         }
         field.addView(clear, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginStart = dp(4) })
         clearSearch = clear
-        val fieldRest = glassOver(field, 17, shade = FROST_DENSE)
-        val fieldFocused = glass(17, focused = true)
+        val fieldRest = rounded(CARD_PLACEHOLDER, 9)
+        val fieldFocused = rounded(CHIP_FOCUSED, 9)
         field.background = fieldRest
         input.setOnFocusChangeListener { _, has ->
             field.background = if (has) fieldFocused else fieldRest
             placeCursor()
             if (!has) {
+                input.showSoftInputOnFocus = false
                 (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken, 0)
             }
         }
-        root.addView(field, FrameLayout.LayoutParams(dp(284), dp(34)).apply { leftMargin = dp(PAD); topMargin = dp(88) })
+        // OK on the text field provides the TV's own keyboard (including voice input where supported).
+        input.setOnClickListener { openNativeKeyboard() }
+        root.addView(field, FrameLayout.LayoutParams(dp(284), dp(38)).apply { leftMargin = dp(PAD); topMargin = dp(78) })
 
         keyboard = column(Gravity.START).apply {
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = glassOver(this, 14, shade = FROST_DENSE)
         }
         buildKeyboard()
-        root.addView(keyboard, FrameLayout.LayoutParams(dp(284), dp(190)).apply { leftMargin = dp(PAD); topMargin = dp(134) })
+        root.addView(keyboard, FrameLayout.LayoutParams(dp(284), dp(190)).apply { leftMargin = dp(PAD); topMargin = dp(124) })
 
         recentBox = column(Gravity.START).apply { clipChildren = false; clipToPadding = false }
-        root.addView(recentBox, FrameLayout.LayoutParams(dp(284), -2).apply { leftMargin = dp(PAD); topMargin = dp(345) })
+        root.addView(recentBox, FrameLayout.LayoutParams(dp(284), -2).apply { leftMargin = dp(PAD); topMargin = dp(330) })
         showRecent()
 
-        heroLogo = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_START
-            adjustViewBounds = true
-            maxHeight = dp(55)
-        }
-        heroName = text("", SERIF_HERO, serif = true).onArt().apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
-        heroFacts = text("", SMALL, color = TEXT_2).onArt()
-        heroRatings = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        heroAbout = text("", BODY, color = TEXT).onArt().apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
-        hero = column(Gravity.START).apply {
-            addView(heroLogo, LinearLayout.LayoutParams(-2, dp(55)))
-            addView(heroName, LinearLayout.LayoutParams(-1, -2))
-            addView(LinearLayout(this@SearchActivity).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(heroFacts)
-                addView(heroRatings)
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-            addView(heroAbout, LinearLayout.LayoutParams(dp(HERO_W), -2).apply { topMargin = dp(6) })
-            visibility = View.INVISIBLE
-        }
-        root.addView(hero, FrameLayout.LayoutParams(dp((width - 408).toInt()), -2).apply {
-            leftMargin = dp(360); topMargin = dp(84)
-        })
         results = column(Gravity.START).apply { setPadding(0, 0, 0, dp(32)) }
         resultsScroll = object : ScrollView(this) {
             override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect) = 0
@@ -223,8 +176,8 @@ class SearchActivity : Screen() {
             addView(results)
         }
         // Runs to the screen's right edge, as Home's rows do: stopping 48 dp short sliced the last poster in half.
-        root.addView(resultsScroll, FrameLayout.LayoutParams(dp((width - 360).toInt()), dp((height - 232).toInt())).apply {
-            leftMargin = dp(360); topMargin = dp(232)
+        root.addView(resultsScroll, FrameLayout.LayoutParams(dp((width - 360).toInt().coerceAtLeast(1)), dp((height - 90).toInt().coerceAtLeast(1))).apply {
+            leftMargin = dp(360); topMargin = dp(78)
         })
         window.setBackgroundDrawable(null)
         setContentView(root)
@@ -249,14 +202,22 @@ class SearchActivity : Screen() {
             }
         })
         input.setOnEditorActionListener { _, _, _ ->
+            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken, 0)
+            input.showSoftInputOnFocus = false
             main.removeCallbacks(typed)
             search(true)
             true
         }
-        // Our keyboard first: the field never takes focus on opening, so the Android keyboard stays shut until the keyboard key.
+        // Search opens with the query field focused. The viewer can use the TV keyboard or move down to the built-in one.
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
-        firstKey?.post { firstKey?.requestFocus() }
+        input.post { input.requestFocus(); openNativeKeyboard() }
         search(false)
+    }
+
+    private fun openNativeKeyboard() {
+        input.showSoftInputOnFocus = true
+        input.requestFocus()
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
     }
 
     private lateinit var cursor: View
@@ -267,132 +228,15 @@ class SearchActivity : Screen() {
         cursor.translationX = input.paddingStart + input.paint.measureText(input.text.toString())
     }
 
-    override fun onResume() {
-        super.onResume()
-        if (::nav.isInitialized) updateNavTabs()
-    }
-
-    // The add-ons' catalog types, for Live and the per-type tabs that Home shows too.
-    private var catalogTypes: List<String> = emptyList()
-
-    private fun header(): View {
-        val profile = Profiles.active(this)
-        val bar = FrameLayout(this).apply { setPadding(dp(PAD), dp(18), dp(PAD), dp(6)) }
-        val avatar = text(profile?.name?.take(1)?.uppercase() ?: "A", SMALL, bold = true, color = TUNGSTEN).apply {
+    private fun header(): View = FrameLayout(this).apply {
+        setPadding(dp(PAD), dp(12), dp(PAD), dp(6))
+        val home = text(R.string.key_back, BODY, bold = true).apply {
             gravity = Gravity.CENTER
-            contentDescription = getString(R.string.nav_profile)
-            val rest = glassOver(this, 20)
-            fun style(focused: Boolean) {
-                background = if (focused) glass(20, true) else rest
-                setTextColor(TUNGSTEN)
-                grow(focused).start()
-            }
-            style(false)
-            isFocusable = true
-            setOnFocusChangeListener { _, has -> style(has) }
-            setOnClickListener {
-                val pendingUpdate = Updates.available(this@SearchActivity)
-                val items = buildList {
-                    if (pendingUpdate != null) add(getString(R.string.menu_install_update, pendingUpdate.version))
-                    add(getString(R.string.menu_switch_profile))
-                    add(getString(R.string.menu_settings))
-                }
-                choose(profile?.name ?: getString(R.string.nav_profile), items) { picked ->
-                    if (pendingUpdate != null && picked == 0) return@choose installUpdate(pendingUpdate)
-                    val offset = if (pendingUpdate != null) picked - 1 else picked
-                    startActivity(Intent(this@SearchActivity,
-                        if (offset == 0) ProfilesActivity::class.java else SettingsActivity::class.java)
-                        .apply { if (offset == 0) {
-                            putExtra("pick", true)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                        } })
-                }
-            }
+            setPadding(dp(12), 0, dp(12), 0)
+            rowFocus(9)
+            setOnClickListener { finish() }
         }
-        val dot = View(this).apply {
-            background = rounded(TUNGSTEN, 4)
-            elevation = dp(4).toFloat()
-            visibility = if (Updates.hasUpdate(this@SearchActivity)) View.VISIBLE else View.GONE
-        }
-        val avatarBox = FrameLayout(this).apply {
-            clipChildren = false
-            clipToPadding = false
-            addView(avatar, FrameLayout.LayoutParams(dp(30), dp(30)))
-            addView(dot, FrameLayout.LayoutParams(dp(8), dp(8), Gravity.TOP or Gravity.END).apply {
-                topMargin = dp(1)
-                marginEnd = dp(1)
-            })
-        }
-        bar.addView(avatarBox, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.START or Gravity.CENTER_VERTICAL))
-        nav = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-        }
-        val searchTab = FrameLayout(this).apply {
-            isFocusable = true
-            contentDescription = getString(R.string.nav_search)
-            addView(ImageView(this@SearchActivity).apply {
-                setImageResource(R.drawable.ic_search)
-                imageTintList = ColorStateList.valueOf(TEXT)
-            }, FrameLayout.LayoutParams(dp(17), dp(17), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(4) })
-            addView(View(this@SearchActivity).apply { background = rounded(TUNGSTEN, 3) },
-                FrameLayout.LayoutParams(dp(3), dp(3), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(2) })
-            setOnFocusChangeListener { _, has -> background = if (has) glass(18, true) else null }
-            setOnClickListener { input.requestFocus() }
-        }
-        nav.addView(searchTab, LinearLayout.LayoutParams(dp(44), dp(30)))
-        updateNavTabs()
-        background({ Stremio.savedAddons(authKey.orEmpty()).orEmpty().flatMap { a -> a.catalogs.map { it.type } } }) { r ->
-            r.getOrNull()?.takeIf { it.isNotEmpty() }?.let { catalogTypes = it; updateNavTabs() }
-        }
-        nav.background = glassOver(nav, 22, shade = 0.22f, keepPrevious = false)
-        bar.addView(nav, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-        bar.addView(TextClock(this).apply {
-            format12Hour = "h:mm a"
-            format24Hour = "HH:mm"
-            textSize = SMALL
-            setTextColor(TEXT_2)
-            typeface = text("", SMALL).typeface
-        }, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
-        return bar
-    }
-
-    private fun updateNavTabs() {
-        // The page goes to MainActivity by its English name; the bar shows it in the viewer's language.
-        val pages = mapOf(
-            "home" to ("Home" to getString(R.string.tab_home)),
-            "discover" to ("Discover" to getString(R.string.tab_discover)),
-            "shows" to ("Shows" to getString(R.string.tab_shows)),
-            "movies" to ("Movies" to getString(R.string.tab_movies)),
-            "live" to ("Live" to getString(R.string.tab_live)),
-            "library" to ("My Alder" to getString(R.string.tab_my_list)),
-        )
-        val visible = orderTabs(Settings.tabOrder(this), tabsFor(catalogTypes)).filter { Settings.tabShown(this, it) }
-        val ids = listOf("home") + visible
-        if (ids == navTabIds) return
-        val focusedId = nav.focusedChild?.let { navTabIds.getOrNull(nav.indexOfChild(it) - 1) }
-        navTabIds = ids
-        nav.removeViews(1, nav.childCount - 1)
-        ids.forEach { id ->
-            // A per-type tab ("type:anime") goes to Home's page of that type, which Home names by the type.
-            val (page, words) = pages[id] ?: id.removePrefix("type:").let { it to typeTabName(this, it) }
-            nav.addView(text(words, BODY, color = TEXT_2).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(12), 0, dp(12), 0)
-                isFocusable = true
-                setOnFocusChangeListener { _, has ->
-                    background = if (has) glass(18, true) else null
-                    setTextColor(if (has) TEXT else TEXT_2)
-                }
-                setOnClickListener {
-                    startActivity(Intent(this@SearchActivity, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                        .putExtra("page", page))
-                    finish()
-                }
-            }, LinearLayout.LayoutParams(-2, dp(30)).apply { marginStart = dp(4) })
-        }
-        if (focusedId != null) nav.getChildAt(ids.indexOf(focusedId) + 1).requestFocus()
+        addView(home, FrameLayout.LayoutParams(-2, dp(34), Gravity.START or Gravity.CENTER_VERTICAL))
     }
 
     private fun buildKeyboard() {
@@ -548,6 +392,10 @@ class SearchActivity : Screen() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             val focus = currentFocus
+            if (focus === input && event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
+                openNativeKeyboard()
+                return true
+            }
             if (event.keyCode == KeyEvent.KEYCODE_BACK &&
                 (resultsScroll.hasFocus() || recentBox.hasFocus() || headerBar.hasFocus() || input.hasFocus() || clearSearch.hasFocus())) {
                 if ((lastKeyboardFocus ?: firstKey)?.requestFocus() == true) return true
@@ -637,7 +485,6 @@ class SearchActivity : Screen() {
         art.animate().cancel()
         art.tag = null
         art.setImageDrawable(null)
-        artBack.setImageDrawable(null)
         art.alpha = 0f
         refrost()
     }
@@ -653,7 +500,6 @@ class SearchActivity : Screen() {
 
     private fun showEmpty() {
         resetBackdrop()
-        hero.visibility = View.INVISIBLE
         results.removeAllViews()
         val clearBtn = pill(R.string.search_clear).apply {
             setOnClickListener {
@@ -702,9 +548,7 @@ class SearchActivity : Screen() {
         firstResult = null
         resultsAction = null
         cards.clear()
-        focused = null
         rendered = null
-        hero.visibility = View.INVISIBLE
         resetBackdrop()
         resultsScroll.scrollTo(0, 0)
         resultCount.text = ""
@@ -832,10 +676,8 @@ class SearchActivity : Screen() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(8), 0, dp(PAD), 0)
                 addView(text(label, BODY, bold = true).onArt())
-                addView(text(list.size.toString(), SMALL, color = TEXT_3).onArt(),
-                    LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(9) })
             }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-            val caption = caption("", shade = FROST_DENSE).apply {
+            val caption = text("", SMALL, color = TEXT).apply {
                 visibility = View.INVISIBLE
                 maxWidth = dp(280)
                 maxLines = 1
@@ -853,7 +695,7 @@ class SearchActivity : Screen() {
                 cullLeft = true,
             ).apply {
                 onScroll = {
-                    cards.getOrNull(this.selected)?.takeIf { it.hasFocus() }?.let { card ->
+                    this.cards.getOrNull(this.selected)?.takeIf { it.hasFocus() }?.let { card ->
                         caption.translationX = (card.left - scroller.scrollX).toFloat()
                             .coerceIn(0f, (scroller.width - dp(PAD) - caption.width).coerceAtLeast(0).toFloat())
                     }
@@ -864,32 +706,30 @@ class SearchActivity : Screen() {
             }
             group.addView(rail.scroller, LinearLayout.LayoutParams(-1, dp(POSTER_H + 18)))
             group.addView(caption, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
-            results.addView(group, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(24) })
+            results.addView(group, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
         }
         // The first [Images.THREADS] requests start at once on idle threads; the rest wait in a newest-first queue. So the
         // first cards (the ones on screen) go first, then the rest last card first, which puts the next on-screen card
         // at the front of the queue.
         (posters.take(Images.THREADS) + posters.drop(Images.THREADS).asReversed()).forEach { it() }
-        sections.values.firstOrNull()?.firstOrNull()?.let(::show)
         val target = if (selected != null) cards.firstOrNull { it.tag == selected } ?: firstResult else if (moveFocus) firstResult else null
         target?.post { target.requestFocus() }
     }
 
     private fun card(meta: Meta, caption: TextView, rail: HorizontalCardRail, index: Int, firstInRow: Boolean, posters: MutableList<() -> Unit>): MediaCardView {
-        val card = MediaCardView(this, meta.name, meta.poster, meta.background, fadeIn = false, retryOnFailure = true).apply {
+        val card = MediaCardView(this, meta.name, meta.poster, meta.background, dimAlpha = 0.12f, fadeIn = false, retryOnFailure = true).apply {
             tag = "${meta.type}:${meta.id}"
             dim(true, animate = false)
             setOnFocusChanged { has ->
                 dim(!has)
                 if (has) {
                     (rail.scroller.parent as? View)?.let { group ->
-                        resultsScroll.smoothScrollTo(0, group.top)
+                        resultsScroll.smoothScrollTo(0, gridScrollTarget(resultsScroll.scrollY, resultsScroll.height, group.top, group.height))
                     }
                     caption.text = meta.name + (meta.year?.let { "$DOT${it.take(4)}" } ?: "")
                     caption.visibility = View.VISIBLE
                     rail.scrollToCard(index)
                     caption.post { rail.onScroll?.invoke() }
-                    show(meta)
                 } else caption.visibility = View.INVISIBLE
             }
             setOnClickListener {
@@ -911,65 +751,10 @@ class SearchActivity : Screen() {
         return card
     }
 
-    private fun show(meta: Meta) {
-        if (focused?.type == meta.type && focused?.id == meta.id) return
-        focused = meta
-        hero.visibility = View.VISIBLE
-        val url = meta.background ?: meta.poster
-        if (url != null && url != art.tag) {
-            art.animate().cancel()
-            if (art.drawable != null) artBack.setImageDrawable(art.drawable)
-            art.alpha = 0f
-            Images.load(url, art, resources.displayMetrics.widthPixels, urgent = true, failed = {
-                if (focused === meta) {
-                    art.setImageDrawable(artBack.drawable)
-                    art.alpha = 1f
-                    refrost()
-                }
-            }) {
-                if (focused === meta) {
-                    art.enter(PAGE_MS).alpha(1f).withEndAction {
-                        if (focused === meta) artBack.setImageDrawable(null)
-                    }.start()
-                    refrost()
-                }
-            }
-        } else if (url == null) {
-            resetBackdrop()
-        }
-        heroName.text = meta.name
-        heroLogo.tag = null
-        heroLogo.setImageDrawable(null)
-        heroName.visibility = View.VISIBLE
-        heroLogo.visibility = View.GONE
-        Images.load(meta.logo ?: Images.logoFor(meta.id), heroLogo, dp(260), urgent = true) {
-            if (focused === meta) { heroLogo.visibility = View.VISIBLE; heroName.visibility = View.GONE }
-        }
-        val length = if (hasEpisodes(meta.type, meta.videos)) {
-            meta.videos.map { it.season }.filter { it > 0 }.distinct().size.takeIf { it > 0 }?.let { plural(R.plurals.seasons, it) }
-        } else meta.runtime?.let(::runtime)
-        val factsText = listOfNotNull(meta.year, meta.genres.firstOrNull(), length).joinToString(DOT)
-        val ratings = shownRatings(Settings.ratings(this), meta.rating, null)
-        heroFacts.text = if (factsText.isNotEmpty() && ratings.isNotEmpty()) "$factsText$DOT" else factsText
-        heroRatings.removeAllViews()
-        addRatings(heroRatings, ratings, firstGap = 0)
-        val description = meta.description.orEmpty()
-        heroAbout.text = description
-        heroAbout.visibility = if (meta.description.isNullOrBlank()) View.GONE else View.VISIBLE
-        heroAbout.post {
-            if (focused !== meta || heroAbout.text.toString() != description) return@post
-            val layout = heroAbout.layout ?: return@post
-            if (layout.lineCount >= 2 && layout.getEllipsisCount(1) > 0) {
-                val end = layout.getLineStart(1) + layout.getEllipsisStart(1)
-                heroAbout.text = synopsisAtSentence(description, end)
-            }
-        }
-    }
-
     private companion object {
         const val RECENT = 4
         const val PER_TYPE = 12
-        const val TYPING_PAUSE = 500L
+        const val TYPING_PAUSE = 300L
         const val SEARCH_WAIT = 6000L
         const val VOICE_REQUEST = 101
         val searchPool = Images.newestFirst(8)

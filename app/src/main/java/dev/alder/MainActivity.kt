@@ -397,7 +397,7 @@ class MainActivity : Screen() {
     private lateinit var cinemaInfo: LinearLayout
     private lateinit var cinemaName: TextView
     private lateinit var cinemaLogo: ImageView
-    private lateinit var cinemaClock: TextClock // the cinema's own large clock; the top bar has the browsing one
+    private lateinit var cinemaClock: TextClock // the cinema's own large clock
     private lateinit var cinemaLine: TextView
     private lateinit var cinemaPlay: TextView
     private lateinit var dots: LinearLayout
@@ -901,26 +901,29 @@ class MainActivity : Screen() {
             setOnFocusChangeListener { _, _ -> styleNav() }
             setOnClickListener { startActivity(Intent(this@MainActivity, SearchActivity::class.java)) }
         }.inNav(width = dp(44), height = -1)
-        // A page opens as soon as the remote rests on its name. OK on Shows or Movies goes to its genres. Live shows only
-        // once the profile's add-ons have a live catalog; order and hidden tabs come from Settings › Tabs ([arrangeTabs]).
+        // The primary destinations open on OK. Catalog-specific pages stay behind More.
         Page.fixed.forEach { p -> navItem(p).inNav() }
+        moreNav = text(R.string.nav_more, BODY, color = TEXT_2).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnFocusChangeListener { _, has ->
+                background = if (has) glass(NAV_R, true) else null
+                setTextColor(if (has) TEXT else TEXT_2)
+            }
+            setOnClickListener { openMorePages() }
+        }.inNav()
         arrangeTabs()
-        nav.background = glassOver(nav, NAV_R + 4, shade = 0.22f, keepPrevious = false)
+        // A plain text navigation bar leaves visual weight with the posters.
+        nav.background = null
         header.addView(avatarBox, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.START or Gravity.CENTER_VERTICAL))
         header.addView(nav, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-        header.addView(TextClock(this).apply {
-            format12Hour = "h:mm a"
-            format24Hour = "HH:mm"
-            typeface = text("", SMALL).typeface
-            textSize = SMALL
-            setTextColor(TEXT_2)
-        }, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
         styleNav()
         return header
     }
 
     private var lastAddons: List<Addon> = emptyList()
     private lateinit var navBar: LinearLayout
+    private lateinit var moreNav: TextView
 
     /** A page's name in the top bar; OK on it opens it, or goes down into it when it's already open. */
     private fun navItem(p: Page) = text(pageName(p), BODY).apply {
@@ -929,10 +932,10 @@ class MainActivity : Screen() {
         gravity = Gravity.CENTER
         compoundDrawablePadding = dp(2)
         setPadding(dp(12), dp(4), dp(12), dp(2))
-        setOnFocusChangeListener { _, has ->
+        setOnFocusChangeListener { _, _ ->
             styleNav()
             main.removeCallbacks(switchPage)
-            if (has && p != page) { pending = p; main.postDelayed(switchPage, SWITCH_WAIT) }
+            // Focus only highlights a destination. OK opens it, so moving across the bar doesn't reload pages.
         }
         setOnClickListener {
             main.removeCallbacks(switchPage)
@@ -981,7 +984,32 @@ class MainActivity : Screen() {
             at++
         }
         navItems.forEach { (p, item) ->
-            if (p != Page.HOME) item.visibility = if ((p.tabId in order && Settings.tabShown(this, p.tabId)) || p == page) View.VISIBLE else View.GONE
+            val primary = p in listOf(Page.HOME, Page.SHOWS, Page.MOVIES, Page.LIBRARY)
+            item.visibility = if (p == Page.HOME || p == page || (primary && p.tabId in order && Settings.tabShown(this, p.tabId))) View.VISIBLE else View.GONE
+        }
+        if (navBar.indexOfChild(moreNav) != navBar.childCount - 1) {
+            val focused = moreNav.isFocused
+            navBar.removeView(moreNav)
+            navBar.addView(moreNav)
+            if (focused) moreNav.requestFocus()
+        }
+        moreNav.visibility = if (extraPages().isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun extraPages(): List<Page> {
+        val types = lastAddons.flatMap { a -> a.catalogs.map { it.type } }
+        val order = orderTabs(Settings.tabOrder(this), tabsFor(types))
+        return order.mapNotNull { id -> navItems.keys.firstOrNull { it.tabId == id } }
+            .filter { it !in listOf(Page.HOME, Page.SHOWS, Page.MOVIES, Page.LIBRARY) && Settings.tabShown(this, it.tabId) }
+    }
+
+    private fun openMorePages() {
+        val options = extraPages()
+        if (options.isEmpty()) return
+        choose(getString(R.string.nav_more), options.map(::pageName)) { index ->
+            jump = true
+            showPage(options[index])
+            navItems[page]?.requestFocus()
         }
     }
 
@@ -1283,6 +1311,11 @@ class MainActivity : Screen() {
     private fun showHero(item: Item) {
         val changed = heroItem !== item
         heroItem = item
+        if (page == Page.HOME && mode == Mode.BROWSE) {
+            // Keep browsing still and readable: the cover and its focused caption are enough.
+            showCaption(item)
+            return
+        }
         if (page.isGrid) {
             // The year sits in the facts line below the title, with the genre, seasons and ratings.
             showHeroTitle(item, item.name, null)
@@ -1453,14 +1486,9 @@ class MainActivity : Screen() {
             else if (hasEpisodes(item.type, meta?.videos)) meta?.videos?.map { it.season }?.filter { it > 0 }?.distinct()?.size?.takeIf { it > 0 }
                 ?.let { plural(R.plurals.seasons, it) }
             else meta?.runtime
-        val captionText = item.timeLeft
-            ?: getString(R.string.player_next_episode).takeIf { item.nextEpisodePending }
-            ?: if (page == Page.HOME) null else listOfNotNull(item.name, detail).joinToString(DOT)
-        if (captionText == null) {
-            cardCaption.visibility = View.GONE
-            placeCaption()
-            return
-        }
+        val status = item.timeLeft ?: getString(R.string.player_next_episode).takeIf { item.nextEpisodePending }
+        val captionText = if (page == Page.HOME) listOfNotNull(item.name, status ?: detail).joinToString(DOT)
+            else status ?: listOfNotNull(item.name, detail).joinToString(DOT)
         cardCaption.text = captionText
         cardCaption.setCompoundDrawablesRelative(null, null, null, null)
         cardCaption.visibility = View.VISIBLE
@@ -1537,10 +1565,15 @@ class MainActivity : Screen() {
         val grid = p.isGrid
         val gridTop = GRID_TOP + 40
         if (grid) listPosterWidth = libraryPosterWidth()
+        val home = p == Page.HOME
+        val screenHeight = resources.displayMetrics.heightPixels
         scroller.layoutParams = (scroller.layoutParams as FrameLayout.LayoutParams).apply {
-            topMargin = if (grid) dp(gridTop) else browseRowTop
-            height = if (grid) resources.displayMetrics.heightPixels - dp(gridTop) else browseRowH
+            topMargin = when { grid -> dp(gridTop); home -> dp(HEADER_H + 8); else -> browseRowTop }
+            height = when { grid -> screenHeight - dp(gridTop); home -> (screenHeight - topMargin - dp(16)).coerceAtLeast(1); else -> browseRowH }
         }
+        // Home is a collection of shelves, not a rotating full-screen title detail.
+        browseInfo.visibility = if (home) View.GONE else View.VISIBLE
+        content.setPadding(0, 0, 0, if (home) dp(12) else 0)
         browseInfo.layoutParams = (browseInfo.layoutParams as FrameLayout.LayoutParams).apply {
             gravity = if (grid) Gravity.TOP else Gravity.BOTTOM
             topMargin = if (grid) dp(GRID_HERO_TOP + 12) else 0
@@ -1659,7 +1692,7 @@ class MainActivity : Screen() {
                 if (p == Page.HOME) {
                     val items = cw.map(::libraryItem)
                     if (items.isNotEmpty()) {
-                        slot.addView(row(getString(R.string.row_continue), items.take(initialRowCards(false)), later(items), continueRow = true).view)
+                        slot.addView(row(getString(R.string.row_continue), items.take(initialRowCards(true)), later(items, initialRowCards(true)), wide = true, continueRow = true).view)
                         android.util.Log.d("Alder", "page ${p.label}: Continue in ${android.os.SystemClock.uptimeMillis() - opened} ms")
                         startCinema(items.take(CINEMA_MAX))
                     } else if (inSlot && firstRow() == null) {
@@ -2640,8 +2673,8 @@ class MainActivity : Screen() {
     // ---------- rows ----------
 
     /** The rest of a list already in hand, a page at a time: a row of hundreds of cards would be slow to build. */
-    private fun later(all: List<Item>): ((Int) -> List<Item>)? =
-        if (all.size <= START) null else { from -> all.drop(from).take(PAGE) }
+    private fun later(all: List<Item>, start: Int = START): ((Int) -> List<Item>)? =
+        if (all.size <= start) null else { from -> all.drop(from).take(PAGE) }
 
     private fun row(title: String, items: List<Item>, more: ((Int) -> List<Item>)? = null, wide: Boolean = false, grid: Boolean = false,
                     continueRow: Boolean = false): Row = Row(title, items, more, wide, grid, continueRow).also {
@@ -2663,6 +2696,12 @@ class MainActivity : Screen() {
     private fun updateNextRow() {
         if (!page.isBrowse) return
         val visible = rows.filter { it.view.isAttachedToWindow }.sortedBy { offsetIn(it.view) }
+        if (page == Page.HOME) {
+            visible.forEach { it.peek(true) }
+            nextRowHint.text = ""
+            nextRowHint.visibility = View.GONE
+            return
+        }
         // No row in use (the remote is on the chips or the top bar): the row sitting in the band counts.
         val active = visible.indexOfFirst { it.active }.takeIf { it >= 0 }
             ?: visible.indexOfFirst { offsetIn(it.view) >= scroller.scrollY - dp(2) }.coerceAtLeast(0)
@@ -2748,7 +2787,7 @@ class MainActivity : Screen() {
             screen = this@MainActivity,
             cardGapPx = dp(gap),
             paddingStartPx = inset,
-            paddingTopPx = dp(if (grid) LIST_TOP_ROOM else ROW_TOP_ROOM),
+            paddingTopPx = dp(when { grid -> LIST_TOP_ROOM; page == Page.HOME -> 13; else -> ROW_TOP_ROOM }),
             paddingEndPx = inset,
             paddingBottomPx = dp(if (grid) GRID_ROW_BOTTOM else ROW_BOTTOM_ROOM),
             wideMotion = wide,
@@ -2773,7 +2812,7 @@ class MainActivity : Screen() {
             setSingleLine()
             ellipsize = TextUtils.TruncateAt.END
             maxWidth = dp(PAD + HERO_W) // a long "Because you watched…" stops at the hero's width
-            alpha = QUIET
+            alpha = if (page == Page.HOME) 1f else QUIET
             if (grid) visibility = View.GONE
         }
         val view: View = column(Gravity.START, heading, scroller).apply { if (wide) setPadding(0, dp(CARD_H - WIDE_H), 0, 0) }
@@ -2791,7 +2830,7 @@ class MainActivity : Screen() {
             heightPx = cardHeight,
             wide = wide,
             grid = grid,
-            dimAlpha = if (grid) GRID_DIM else if (continueRow || page.hasGenreShortcuts) CARD_CONTINUE_DIM else CARD_DIM,
+            dimAlpha = when { grid -> GRID_DIM; page == Page.HOME -> 0.12f; continueRow || page.hasGenreShortcuts -> CARD_CONTINUE_DIM; else -> CARD_DIM },
             progress = item.progress,
             finished = item.finished,
             newEpisodes = item.newEpisodeCount,
@@ -2827,7 +2866,7 @@ class MainActivity : Screen() {
             if (active == on) return
             active = on
             if (on) peek(true) else rail.clearHeld()
-            heading.animate().alpha(if (on) 1f else QUIET).setDuration(FOCUS_MS).start()
+            heading.animate().alpha(if (on || page == Page.HOME) 1f else QUIET).setDuration(FOCUS_MS).start()
             cards.forEachIndexed { i, c -> c.dim(!on || i != selected) }
         }
 
@@ -2853,7 +2892,7 @@ class MainActivity : Screen() {
             if (index >= items.size - AHEAD) fetchMore()
             // Racing past, the cards beside aren't where the remote will stop: fetching their art would only queue
             // full-screen downloads and decodes that compete with the row's own pictures.
-            if (!held && !grid) listOf(index - 1, index + 1).mapNotNull { items.getOrNull(it) }.forEach(::warm)
+            if (!held && !grid && page != Page.HOME) listOf(index - 1, index + 1).mapNotNull { items.getOrNull(it) }.forEach(::warm)
             if (grid) {
                 cards[index].show(true)
                 moreHint.alpha = 0f
@@ -3073,7 +3112,7 @@ class MainActivity : Screen() {
         val rowView = rows.firstOrNull { isInside(focused, it.view) }?.view ?: return
         val top = offsetIn(rowView)
         val viewportHeight = scroller.height - if (page.isGrid) dp(SAFE_BOTTOM) else 0
-        val target = if (page.isGrid) gridScrollTarget(scroller.scrollY, viewportHeight, top, rowView.height) else top.coerceAtLeast(0)
+        val target = if (page.isGrid || page == Page.HOME) gridScrollTarget(scroller.scrollY, viewportHeight, top, rowView.height) else top.coerceAtLeast(0)
         scroller.smoothScrollTo(0, target)
     }
 

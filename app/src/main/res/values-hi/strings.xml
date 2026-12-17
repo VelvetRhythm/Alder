@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="nav_more">और</string>
     <string name="card_watched">देखा गया</string>
     <string name="card_progress">%1$d%% देखा गया</string>
 
